@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ultimate Minecraft Bot Platform — Java + Bedrock</title>
+  <link rel="stylesheet" href="/css/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar">
+      <div class="brand">
+        <div class="brand-cube" aria-hidden="true"></div>
+        <div>
+          <div class="brand-title">UMB Platform</div>
+          <div class="brand-sub">Java + Bedrock</div>
+        </div>
+        <button class="icon-btn mobile-only" id="sidebarClose" aria-label="Close navigation">✕</button>
+      </div>
+
+      <nav class="nav" id="navMenu" aria-label="Main navigation">
+        <div class="nav-group">Core</div>
+        <button class="nav-item active" data-view="overview"><span>▦</span> Overview</button>
+        <button class="nav-item" data-view="bots"><span>◈</span> Bot Manager</button>
+        <button class="nav-item" data-view="java"><span>☕</span> Java Engine</button>
+        <button class="nav-item" data-view="bedrock"><span>◆</span> Bedrock Engine</button>
+        <button class="nav-item" data-view="servers"><span>⊞</span> Server Manager</button>
+        <button class="nav-item" data-view="profiles"><span>◎</span> Behaviour Profiles</button>
+
+        <div class="nav-group">Automation</div>
+        <button class="nav-item" data-view="movement"><span>✚</span> Movement Controls</button>
+        <button class="nav-item" data-view="survival"><span>⚒</span> Survival Automation</button>
+        <button class="nav-item" data-view="chat"><span>✉</span> Chat Automation</button>
+        <button class="nav-item" data-view="events"><span>⚡</span> Event Automation</button>
+        <button class="nav-item" data-view="world"><span>⌖</span> World Awareness</button>
+        <button class="nav-item" data-view="tasks"><span>☰</span> Task Manager</button>
+
+        <div class="nav-group">Extensions</div>
+        <button class="nav-item" data-view="plugins"><span>⬡</span> Plugin Manager</button>
+        <button class="nav-item" data-view="scripts"><span>{ }</span> Script Editor</button>
+
+        <div class="nav-group">System</div>
+        <button class="nav-item" data-view="logs"><span>▤</span> Activity Logs</button>
+        <button class="nav-item" data-view="performance"><span>∿</span> Performance Monitor</button>
+        <button class="nav-item" data-view="database"><span>⛁</span> Database &amp; Backup</button>
+        <button class="nav-item" data-view="api"><span>⇄</span> API Settings</button>
+        <button class="nav-item" data-view="settings"><span>⚙</span> General Settings</button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="conn-pill" id="socketStatus"><span class="dot dot-warn"></span> Connecting…</div>
+      </div>
+    </aside>
+
+    <div class="main-area">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="icon-btn mobile-only" id="sidebarOpen" aria-label="Open navigation">☰</button>
+          <h1 id="pageTitle">Overview</h1>
+        </div>
+        <div class="topbar-right">
+          <button class="btn btn-sm btn-ghost" id="toggleConsoleBtn">/bot Console</button>
+          <button class="btn btn-sm btn-primary" id="quickCreateBotBtn">+ New Bot</button>
+        </div>
+      </header>
+
+      <main class="content" id="viewContainer">
+        <div class="loading-state">Loading dashboard…</div>
+      </main>
+    </div>
+  </div>
+
+  <!-- Internal /bot command console drawer -->
+  <section class="console-drawer hidden" id="consoleDrawer" aria-label="Command console">
+    <div class="console-head">
+      <strong>Internal Command Console</strong>
+      <span class="muted">Type <code>/bot help</code> for commands</span>
+      <button class="icon-btn" id="closeConsoleBtn" aria-label="Close console">✕</button>
+    </div>
+    <div class="console-output" id="consoleOutput"></div>
+    <form class="console-form" id="consoleForm">
+      <input type="text" id="consoleInput" placeholder="/bot help" autocomplete="off" />
+      <button class="btn btn-primary btn-sm" type="submit">Run</button>
+    </form>
+  </section>
+
+  <!-- Modal -->
+  <div class="modal-backdrop hidden" id="modalBackdrop">
+    <div class="modal" role="dialog" aria-modal="true" id="modalBox">
+      <div class="modal-head">
+        <h2 id="modalTitle">Dialog</h2>
+        <button class="icon-btn" id="modalClose" aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body" id="modalBody"></div>
+    </div>
+  </div>
+
+  <!-- Toast notifications -->
+  <div class="toast-container" id="toastContainer" aria-live="polite"></div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="/js/api.js"></script>
+  <script src="/js/views/core.js"></script>
+  <script src="/js/views/automation.js"></script>
+  <script src="/js/views/system.js"></script>
+  <script src="/js/app.js"></script>
+</body>
+</html>

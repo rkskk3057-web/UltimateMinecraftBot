@@ -1,0 +1,56 @@
+{
+  "appName": "Ultimate Minecraft Bot Platform",
+  "editionSupport": {
+    "java": {
+      "enabled": true,
+      "engine": "mineflayer",
+      "defaultPort": 25565,
+      "defaultVersion": "auto"
+    },
+    "bedrock": {
+      "enabled": true,
+      "engine": "bedrock-protocol",
+      "defaultPort": 19132,
+      "defaultVersion": "auto"
+    }
+  },
+  "limits": {
+    "maxTotalBots": 10,
+    "maxJavaBots": 8,
+    "maxBedrockBots": 6,
+    "maxConcurrentConnects": 3,
+    "maxReconnectAttempts": 5,
+    "reconnectBaseDelayMs": 4000,
+    "chatMinIntervalMs": 1500,
+    "chatMaxLength": 240,
+    "scriptTimeoutMs": 2000,
+    "taskHistoryLimit": 200,
+    "logHistoryLimit": 500
+  },
+  "safety": {
+    "localhostOnlyByDefault": true,
+    "allowOfflineModeWarning": true,
+    "blockedScriptGlobals": [
+      "require",
+      "process",
+      "global",
+      "globalThis",
+      "fs",
+      "child_process",
+      "http",
+      "https",
+      "net",
+      "dgram",
+      "fetch",
+      "Function",
+      "eval"
+    ]
+  },
+  "defaults": {
+    "reconnectEnabled": true,
+    "autoEat": true,
+    "autoCollect": false,
+    "pauseOnError": false,
+    "theme": "obsidian-emerald"
+  }
+}

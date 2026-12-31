@@ -1,0 +1,21 @@
+services:
+  umb-platform:
+    build: .
+    container_name: ultimate-minecraft-bot
+    restart: unless-stopped
+    ports:
+      # Bind only to host loopback by default for security
+      - "127.0.0.1:3000:3000"
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "3000"
+      DASHBOARD_AUTH_ENABLED: "${DASHBOARD_AUTH_ENABLED:-false}"
+      ADMIN_USERNAME: "${ADMIN_USERNAME:-admin}"
+      ADMIN_PASSWORD: "${ADMIN_PASSWORD:-}"
+      SESSION_SECRET: "${SESSION_SECRET:-}"
+      MAX_TOTAL_BOTS: "${MAX_TOTAL_BOTS:-10}"
+    volumes:
+      - ./data:/app/data
+      - ./logs:/app/logs
+      - ./backups:/app/backups
+      - ./plugins:/app/plugins

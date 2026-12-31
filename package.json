@@ -1,0 +1,44 @@
+{
+  "name": "ultimate-minecraft-bot-platform",
+  "version": "1.0.0",
+  "description": "Unified, modular Minecraft Java + Bedrock Edition bot management platform for authorized servers.",
+  "main": "src/index.js",
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning src/index.js",
+    "dev": "node --disable-warning=ExperimentalWarning --watch src/index.js",
+    "setup": "node scripts/setup-wizard.js",
+    "test": "node --disable-warning=ExperimentalWarning --test tests/*.test.js",
+    "test:unit": "node --disable-warning=ExperimentalWarning --test tests/unit.test.js",
+    "test:engines": "node --disable-warning=ExperimentalWarning --test tests/engines.test.js",
+    "test:api": "node --disable-warning=ExperimentalWarning --test tests/api.test.js",
+    "check": "node --check src/index.js && node --check src/app.js"
+  },
+  "keywords": [
+    "minecraft",
+    "bot",
+    "mineflayer",
+    "bedrock-protocol",
+    "automation",
+    "dashboard"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "bcryptjs": "^3.0.3",
+    "bedrock-protocol": "3.59.0",
+    "cors": "^2.8.6",
+    "dotenv": "^18.0.10",
+    "express": "^5.3.0",
+    "express-rate-limit": "^8.7.6",
+    "helmet": "^9.0.0",
+    "minecraft-data": "^3.120.0",
+    "mineflayer": "^4.39.1",
+    "mineflayer-pathfinder": "^2.4.5",
+    "socket.io": "^4.8.4",
+    "vec3": "^0.2.0",
+    "winston": "^3.19.0",
+    "zod": "^4.6.7"
+  }
+}

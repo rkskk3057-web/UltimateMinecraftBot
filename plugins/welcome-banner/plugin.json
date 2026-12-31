@@ -1,0 +1,14 @@
+{
+  "id": "welcome-banner",
+  "name": "Welcome & Status Banner",
+  "version": "1.0.0",
+  "author": "Platform Team",
+  "description": "Adds the /bot greet command and a quick overview widget summarizing online bots.",
+  "entry": "index.js",
+  "dependencies": [],
+  "capabilities": ["commands", "widgets"],
+  "enabledByDefault": true,
+  "defaultConfig": {
+    "greetingTemplate": "Hello {target}! All systems operational."
+  }
+}
