@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const net = require('node:net');
 const mc = require('minecraft-protocol');
 const { createLogger } = require('../src/utils/logger');
-const { JavaEngine } = require('../src/engines/java/JavaEngine');
+const { JavaEngine, configureSafeMovements } = require('../src/engines/java/JavaEngine');
 const { getJavaEngineInfo } = require('../src/engines/java/info');
 const { BedrockEngine } = require('../src/engines/bedrock/BedrockEngine');
 const { getBedrockEngineInfo } = require('../src/engines/bedrock/info');
@@ -49,6 +49,56 @@ test('Java engine metadata lists tested versions and server software support', (
   assert.equal(info.capabilities.crafting, true);
   assert.ok(info.softwareSupport.some((s) => s.name === 'Paper'));
   assert.ok(info.softwareSupport.some((s) => s.name === 'Fabric'));
+});
+
+test('Java pathfinding favors safe routes and avoids destructive movement', () => {
+  const movements = {
+    blocksToAvoid: new Set(),
+    entitiesToAvoid: new Set(),
+    scafoldingBlocks: [1],
+  };
+  const registry = {
+    blocksByName: {
+      magma_block: { id: 12 },
+      cactus: { id: 13 },
+    },
+    entitiesByName: {
+      creeper: { id: 50 },
+      zombie: { id: 51 },
+      chicken: { id: 52 },
+    },
+  };
+
+  configureSafeMovements(movements, registry, null);
+
+  assert.equal(movements.canDig, false);
+  assert.equal(movements.allow1by1towers, false);
+  assert.equal(movements.maxDropDown, 3);
+  assert.equal(movements.infiniteLiquidDropdownDistance, false);
+  assert.equal(movements.liquidCost, 4);
+  assert.deepEqual(movements.scafoldingBlocks, []);
+  assert.deepEqual([...movements.blocksToAvoid], [12, 13]);
+  assert.deepEqual([...movements.entitiesToAvoid], ['creeper', 'zombie']);
+});
+
+test('Java pathfinding only digs, scaffolds, and increases drop height when explicitly configured', () => {
+  const movements = {
+    blocksToAvoid: new Set(),
+    entitiesToAvoid: new Set(),
+    scafoldingBlocks: [1, 2],
+  };
+  configureSafeMovements(movements, { blocksByName: {}, entitiesByName: {} }, {
+    allowDig: true,
+    allowScaffolding: true,
+    avoidHostileMobs: false,
+    maxDropDown: 4,
+  });
+
+  assert.equal(movements.canDig, true);
+  assert.equal(movements.allow1by1towers, true);
+  assert.equal(movements.maxDropDown, 4);
+  assert.deepEqual(movements.scafoldingBlocks, [1, 2]);
+  assert.equal(movements.entitiesToAvoid.size, 0);
 });
 
 test('JavaEngine connects to a real local minecraft-protocol test server, chats, and disconnects cleanly', async () => {
@@ -112,6 +162,19 @@ test('JavaEngine connects to a real local minecraft-protocol test server, chats,
     const world = engine.getWorldState();
     assert.equal(world.supported, true);
     assert.equal(world.position.y, 64);
+
+    engine.bot.emit('path_update', {
+      status: 'success',
+      path: [{ x: 0, y: 64, z: 0 }, { x: 2, y: 64, z: 2 }],
+      cost: 4.5,
+      time: 12.3,
+      visitedNodes: 8,
+      generatedNodes: 12,
+    });
+    const pathfinding = engine.getWorldState().pathfinding;
+    assert.equal(pathfinding.status, 'success');
+    assert.equal(pathfinding.pathLength, 2);
+    assert.deepEqual(pathfinding.path[1], { x: 2, y: 64, z: 2 });
 
     await engine.sendChat('Hello from UMB test!');
     await new Promise((r) => setTimeout(r, 250));

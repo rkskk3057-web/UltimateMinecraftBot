@@ -21,6 +21,7 @@ const {
   createScriptSchema,
   updateScriptSchema,
   commandSchema,
+  aiAdviceSchema,
 } = require('../security/validation');
 const { NotFoundError, ValidationError } = require('../utils/errors');
 
@@ -39,6 +40,7 @@ function createApiRouter(ctx) {
     chatAutomation,
     eventAutomation,
     behaviourAI,
+    aiProvider,
     commandService,
     pluginManager,
     scriptEngine,
@@ -116,6 +118,7 @@ function createApiRouter(ctx) {
         { method: 'GET', path: '/api/chat/history', desc: 'Recent chat history' },
         { method: 'GET/POST/PATCH/DELETE', path: '/api/events/rules', desc: 'Event automation rules' },
         { method: 'GET', path: '/api/ai/decisions', desc: 'Local rule-based AI decision logs' },
+        { method: 'GET/POST', path: '/api/ai/provider|advice', desc: 'Optional user-requested external AI advice; never controls bots' },
         { method: 'POST', path: '/api/commands', desc: 'Execute internal /bot command' },
         { method: 'GET/POST/PATCH', path: '/api/plugins', desc: 'List, toggle, configure plugins' },
         { method: 'GET/POST/PATCH/DELETE', path: '/api/scripts', desc: 'Manage workflow scripts' },
@@ -363,7 +366,31 @@ function createApiRouter(ctx) {
     res.json({ deleted: true });
   });
 
-  // AI decisions
+  // AI advice is optional and advisory only; provider credentials remain server-side.
+  router.get('/ai/provider', (req, res) => {
+    res.json(aiProvider.getStatus());
+  });
+  router.post('/ai/advice', async (req, res) => {
+    const data = parseBody(aiAdviceSchema, req.body);
+    let context = null;
+    if (data.botId) {
+      const bot = botManager.getBotInstance(data.botId);
+      const world = bot.engine.getWorldState();
+      const health = bot.engine.getHealth();
+      context = {
+        edition: bot.edition,
+        state: bot.engine.state,
+        health: health.health,
+        food: health.food,
+        dimension: world.dimension,
+        biome: world.biome,
+        position: world.position,
+      };
+    }
+    res.json(await aiProvider.getAdvice({ question: data.question, context }));
+  });
+
+  // Local rule-based AI decisions
   router.get('/ai/decisions', (req, res) => {
     res.json(behaviourAI.getDecisionLogs({ botId: req.query.botId, limit: req.query.limit }));
   });

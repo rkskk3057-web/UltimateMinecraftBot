@@ -16,6 +16,8 @@ class BehaviourAI {
     this.logger = logger;
     this.timer = null;
     this.lastIdleAt = new Map();
+    this.lastActionAt = new Map();
+    this.handledRespawns = new Map();
     this.externalProvider = null; // Optional future hook for user-supplied AI adapters
   }
 
@@ -61,6 +63,18 @@ class BehaviourAI {
     );
   }
 
+  hasPendingTask(botId, type) {
+    return this.taskQueue.listTasks({ botId, limit: 100 }).some((task) =>
+      task.type === type && (task.status === 'queued' || task.status === 'running')
+    );
+  }
+
+  canQueue(botId, type, cooldownMs = 20000) {
+    const key = `${botId}:${type}`;
+    const last = this.lastActionAt.get(key) || 0;
+    return Date.now() - last >= cooldownMs && !this.hasPendingTask(botId, type);
+  }
+
   evaluateBot(bot) {
     if (bot.engine.state !== 'online' || bot.automationPaused) return null;
     const profile = bot.getBehaviourProfile();
@@ -69,9 +83,31 @@ class BehaviourAI {
     const health = bot.engine.getHealth();
     const priorities = settings.priorities || {};
 
+    if (
+      settings.returnHomeOnRespawn &&
+      bot.home &&
+      bot.lastRespawnAt &&
+      this.handledRespawns.get(bot.id) !== bot.lastRespawnAt
+    ) {
+      this.handledRespawns.set(bot.id, bot.lastRespawnAt);
+      this.recordDecision(bot, 'respawn_recovery', 'goHome', 'Returning to the configured home after respawn', priorities.survive || 10);
+      this.navigationService.execute(bot.id, { action: 'home' }).catch((error) => {
+        this.logger.warn(`Respawn recovery failed for ${bot.username}: ${error.message}`, { category: 'ai', botId: bot.id });
+      });
+      return 'goHome';
+    }
+
     // Priority 1: Low-health retreat
     const retreatHp = Number(settings.retreatHealthThreshold ?? 0);
-    if (retreatHp > 0 && typeof health.health === 'number' && health.health <= retreatHp && bot.home) {
+    if (
+      retreatHp > 0 &&
+      typeof health.health === 'number' &&
+      health.health <= retreatHp &&
+      bot.home &&
+      bot.currentActivity !== 'goto:home' &&
+      this.canQueue(bot.id, 'home', 30000)
+    ) {
+      this.lastActionAt.set(`${bot.id}:home`, Date.now());
       this.recordDecision(
         bot,
         'survival_retreat',
@@ -79,7 +115,9 @@ class BehaviourAI {
         `Health (${health.health}) <= threshold (${retreatHp})`,
         priorities.survive || 10
       );
-      this.navigationService.execute(bot.id, { action: 'home' }).catch(() => {});
+      this.navigationService.execute(bot.id, { action: 'home' }).catch((error) => {
+        this.logger.warn(`Low-health retreat failed for ${bot.username}: ${error.message}`, { category: 'ai', botId: bot.id });
+      });
       return 'goHome';
     }
 
@@ -88,8 +126,10 @@ class BehaviourAI {
       settings.autoEat &&
       bot.engine.hasCapability('autoEat') &&
       typeof health.food === 'number' &&
-      health.food <= Number(settings.eatThreshold ?? 14)
+      health.food <= Number(settings.eatThreshold ?? 14) &&
+      this.canQueue(bot.id, 'eat')
     ) {
+      this.lastActionAt.set(`${bot.id}:eat`, Date.now());
       this.recordDecision(
         bot,
         'auto_eat',
@@ -104,6 +144,30 @@ class BehaviourAI {
         priority: 9,
       });
       return 'eat';
+    }
+
+    if (
+      settings.autoCollect &&
+      bot.engine.hasCapability('itemCollect') &&
+      !bot.currentTask &&
+      !bot.engine.navigationStatus?.active &&
+      this.canQueue(bot.id, 'collect', 30000)
+    ) {
+      const droppedItem = (bot.engine.getWorldState().entities || []).find(
+        (entity) => entity.name === 'item' && Number(entity.distance) <= 8
+      );
+      if (droppedItem) {
+        this.lastActionAt.set(`${bot.id}:collect`, Date.now());
+        this.recordDecision(bot, 'auto_collect', 'enqueue:collect', 'A dropped item is visible within 8 blocks', priorities.collect || 5);
+        this.taskQueue.enqueue({
+          botId: bot.id,
+          type: 'collect',
+          label: 'Collect nearby dropped item',
+          payload: { maxDistance: 8 },
+          priority: priorities.collect || 5,
+        });
+        return 'collect';
+      }
     }
 
     // Priority 3: Anti-idle gentle look motion

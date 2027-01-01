@@ -146,6 +146,11 @@ const commandSchema = z.object({
   command: z.string().trim().min(1).max(400),
 });
 
+const aiAdviceSchema = z.object({
+  question: z.string().trim().min(1).max(2000),
+  botId: z.string().trim().min(1).max(128).optional(),
+});
+
 function parseBody(schema, data) {
   const result = schema.safeParse(data);
   if (!result.success) {
@@ -176,4 +181,5 @@ module.exports = {
   createScriptSchema,
   updateScriptSchema,
   commandSchema,
+  aiAdviceSchema,
 };

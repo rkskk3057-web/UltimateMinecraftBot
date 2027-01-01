@@ -20,6 +20,7 @@ const { NavigationService } = require('./navigation/NavigationService');
 const { TaskQueue } = require('./automation/TaskQueue');
 const { ChatAutomation } = require('./chat/ChatAutomation');
 const { BehaviourAI } = require('./ai/BehaviourAI');
+const { AIProviderService } = require('./ai/AIProviderService');
 const { CommandService } = require('./commands/CommandService');
 const { PluginManager } = require('./plugins/PluginManager');
 const { ScriptEngine } = require('./scripts/ScriptEngine');
@@ -56,6 +57,7 @@ async function createPlatform(configOverrides = {}) {
   const chatAutomation = new ChatAutomation({ db, botManager, logger });
   const eventAutomation = new EventAutomationService({ db, eventBus, logger });
   const behaviourAI = new BehaviourAI({ db, botManager, navigationService, taskQueue, logger });
+  const aiProvider = new AIProviderService(config.ai);
   const commandService = new CommandService({ db, botManager, navigationService, logger });
   const scriptEngine = new ScriptEngine({
     db,
@@ -210,6 +212,7 @@ async function createPlatform(configOverrides = {}) {
     chatAutomation,
     eventAutomation,
     behaviourAI,
+    aiProvider,
     commandService,
     pluginManager,
     scriptEngine,

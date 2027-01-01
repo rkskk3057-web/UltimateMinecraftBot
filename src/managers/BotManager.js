@@ -153,7 +153,15 @@ class BotManager {
       autoReconnect: patch.autoReconnect ?? inst.autoReconnect,
       maxReconnectAttempts: patch.maxReconnectAttempts ?? inst.maxReconnectAttempts,
       home: patch.home !== undefined ? patch.home : inst.home,
-      settings: patch.settings ? { ...inst.settings, ...patch.settings } : inst.settings,
+      settings: patch.settings
+        ? {
+            ...inst.settings,
+            ...patch.settings,
+            ...(patch.settings.pathfinding
+              ? { pathfinding: { ...inst.settings.pathfinding, ...patch.settings.pathfinding } }
+              : {}),
+          }
+        : inst.settings,
     };
 
     this.db.run(
@@ -188,7 +196,11 @@ class BotManager {
       port: inst.port,
       version: inst.version,
       authMode: inst.authMode,
+      settings: inst.settings,
     };
+    if (patch.settings?.pathfinding) {
+      inst.engine.updatePathfindingSettings?.(inst.settings.pathfinding);
+    }
     this.eventBus.emit('bot:status', inst.getSummary());
     return inst.getSummary();
   }
