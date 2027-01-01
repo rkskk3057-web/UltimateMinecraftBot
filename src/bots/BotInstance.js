@@ -23,6 +23,7 @@ class BotInstance {
     this.reconnectAttempts = 0;
     this.reconnectTimer = null;
     this.lastChatSentAt = 0;
+    this.lastRespawnAt = 0;
     this.chatLog = [];
     this.errorHistory = [];
     this.activityHistory = [];
@@ -57,6 +58,7 @@ class BotInstance {
       port: this.port,
       version: this.version,
       authMode: this.authMode,
+      settings: this.settings,
     };
     return this.edition === 'bedrock'
       ? new BedrockEngine(engineCfg, this.logger)
@@ -124,6 +126,13 @@ class BotInstance {
       this.currentActivity = this.automationPaused ? 'paused' : 'spawned';
       this.recordActivity(`Spawned at ${JSON.stringify(payload.position || {})}`);
       this.eventBus.emit('bot:event', { eventName: 'spawn', bot: this, payload });
+    });
+
+    this.engine.on('respawn', (payload) => {
+      this.lastRespawnAt = Date.now();
+      this.currentActivity = 'active';
+      this.recordActivity('Respawned');
+      this.eventBus.emit('bot:event', { eventName: 'respawn', bot: this, payload });
     });
 
     this.engine.on('chat', (payload) => {

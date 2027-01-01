@@ -170,6 +170,7 @@ code, pre, .mono { font-family: var(--mono); }
   align-items: center;
   gap: 10px;
 }
+.topbar-right { flex-wrap: wrap; justify-content: flex-end; }
 
 .topbar h1 {
   font-size: 18px;
@@ -372,6 +373,100 @@ tr:hover td { background: rgba(255,255,255,0.015); }
   border-radius: 8px;
 }
 
+/* Tactical world radar */
+.radar-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.radar-controls label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.radar-controls .select { width: auto; }
+.radar-stage {
+  position: relative;
+  width: min(100%, 360px);
+  aspect-ratio: 1;
+  margin: 0 auto 12px;
+  overflow: hidden;
+  border: 1px solid rgba(74, 222, 128, 0.28);
+  border-radius: 50%;
+  background: radial-gradient(circle, #101a20 0%, #0b1218 70%);
+  box-shadow: inset 0 0 24px rgba(34, 197, 94, 0.08);
+}
+.radar-stage canvas {
+  position: relative;
+  z-index: 1;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.radar-sweep {
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+  border-radius: 50%;
+  background: conic-gradient(from 0deg, transparent 0deg 300deg, rgba(74, 222, 128, 0.02) 330deg, rgba(74, 222, 128, 0.2) 360deg);
+  animation: radar-sweep 5s linear infinite;
+  pointer-events: none;
+}
+.radar-forward {
+  position: absolute;
+  z-index: 3;
+  top: 5%;
+  left: 50%;
+  transform: translateX(-50%);
+  color: var(--green-bright);
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-shadow: 0 1px 4px var(--bg);
+}
+.radar-legend {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.radar-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.radar-key { width: 8px; height: 8px; border-radius: 50%; background: var(--green-bright); }
+.radar-key.player { background: var(--bedrock); }
+.radar-key.hostile { background: #fb7185; }
+.radar-key.route { width: 14px; height: 2px; border-radius: 0; background: #c4b5fd; }
+.radar-path-status {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
+}
+.pathfinding-settings {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  color: var(--text);
+  font-size: 13px;
+}
+.pathfinding-settings summary { cursor: pointer; font-weight: 700; }
+.pathfinding-settings p { margin: 8px 0; }
+.pathfinding-settings form { display: grid; gap: 10px; margin-top: 10px; }
+.pathfinding-settings label { display: flex; align-items: center; gap: 8px; }
+.pathfinding-settings label .select { width: auto; }
+.pathfinding-settings button { justify-self: start; }
+@keyframes radar-sweep { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .radar-sweep { animation: none; opacity: 0.35; }
+}
+
 /* Console drawer */
 .console-drawer {
   position: fixed;
@@ -501,4 +596,11 @@ tr:hover td { background: rgba(255,255,255,0.015); }
   }
   .sidebar.open { left: 0; }
   .content { padding: 14px; }
+}
+
+@media (max-width: 520px) {
+  .topbar { height: auto; min-height: 58px; padding: 8px 10px; }
+  .topbar-left, .topbar-right { gap: 6px; }
+  .topbar h1 { font-size: 16px; }
+  .topbar-right .btn { padding: 6px 8px; font-size: 11px; }
 }

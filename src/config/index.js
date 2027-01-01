@@ -40,6 +40,37 @@ function loadConfig(overrides = {}) {
     overrides.sessionSecret ||
     process.env.SESSION_SECRET ||
     crypto.randomBytes(32).toString('hex');
+  const aiKeyNames = { openai: 'OPENAI_API_KEY', anthropic: 'ANTHROPIC_API_KEY', gemini: 'GEMINI_API_KEY' };
+  const aiProvider = String(overrides.aiProvider || process.env.AI_PROVIDER || 'none').trim().toLowerCase();
+  const aiProviderOrder = String(process.env.AI_PROVIDER_ORDER || 'openai,anthropic,gemini')
+    .split(',')
+    .map((provider) => provider.trim().toLowerCase())
+    .filter((provider, index, providers) =>
+      ['openai', 'anthropic', 'gemini'].includes(provider) && providers.indexOf(provider) === index
+    );
+  const orderedAIProviders = aiProvider !== 'auto' && aiProvider !== 'none'
+    ? [aiProvider, ...aiProviderOrder.filter((provider) => provider !== aiProvider)]
+    : aiProviderOrder;
+  const aiProviders = aiProvider === 'none' ? [] : orderedAIProviders
+    .filter((provider) => {
+      const keyName = aiKeyNames[provider];
+      if (!keyName) return false;
+      return Boolean(process.env[keyName] || (overrides.aiProvider === provider && overrides.aiApiKey));
+    })
+    .map((provider) => ({
+      provider,
+      model:
+        process.env[`AI_${provider.toUpperCase()}_MODEL`] ||
+        (provider === orderedAIProviders[0] ? overrides.aiModel || process.env.AI_MODEL : '') ||
+        '',
+      apiKey:
+        process.env[aiKeyNames[provider]] ||
+        (aiProvider === provider ? overrides.aiApiKey : '') ||
+        '',
+    }));
+  const activeAIProvider = aiProvider === 'auto'
+    ? aiProviders[0]?.provider || 'auto'
+    : aiProvider;
 
   return {
     rootDir: ROOT_DIR,
@@ -73,6 +104,14 @@ function loadConfig(overrides = {}) {
     },
     logging: {
       level: overrides.logLevel || process.env.LOG_LEVEL || 'info',
+    },
+    ai: {
+      provider: activeAIProvider,
+      providers: aiProviders,
+      model: overrides.aiModel || process.env.AI_MODEL || '',
+      apiKey: overrides.aiApiKey || '',
+      timeoutMs: toInt(process.env.AI_TIMEOUT_MS, 12000),
+      maxRequestsPerHour: toInt(process.env.AI_MAX_REQUESTS_PER_HOUR, 20),
     },
     limits: {
       maxTotalBots: toInt(overrides.maxTotalBots ?? process.env.MAX_TOTAL_BOTS, defaultConfig.limits.maxTotalBots),

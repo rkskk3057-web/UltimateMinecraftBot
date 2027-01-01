@@ -81,8 +81,11 @@ UMB.views.movement = async (el) => {
 };
 
 UMB.views.survival = async (el) => {
-  const bots = await UMB.api('/bots');
-  const aiLogs = await UMB.api('/ai/decisions?limit=25');
+  const [bots, aiLogs, aiProvider] = await Promise.all([
+    UMB.api('/bots'),
+    UMB.api('/ai/decisions?limit=25'),
+    UMB.api('/ai/provider'),
+  ]);
   el.innerHTML = `
     <div class="notice">Survival automation tasks (eat, collect, craft, fish) require <strong>Java Edition</strong>. Bedrock bots honestly return <code>UNSUPPORTED_CAPABILITY</code> for unsupported actions.</div>
     <div class="grid grid-2">
@@ -112,7 +115,45 @@ UMB.views.survival = async (el) => {
         </div>
       </div>
     </div>
+    <div class="card" style="margin-top:14px">
+      <div class="card-head"><h3 class="card-title">Optional AI Strategy Adviser</h3><span class="badge badge-${aiProvider.available ? 'online' : 'offline'}">${UMB.esc(aiProvider.provider)}${aiProvider.model ? ` · ${UMB.esc(aiProvider.model)}` : ''}</span></div>
+      <p class="muted">${UMB.esc(aiProvider.message)}</p>
+      ${aiProvider.providers?.length > 1 ? `<p class="muted">Fallback order: ${aiProvider.providers.map((provider) => `${UMB.esc(provider.provider)} (${UMB.esc(provider.model)})`).join(' → ')}</p>` : ''}
+      <p class="muted">Local safety limit: ${Number(aiProvider.maxRequestsPerHour) || 20} requests per hour. Provider pricing/free quotas are separate and can change.</p>
+      <p class="muted">One request is sent only when you submit. With a bot selected, only edition, online state, health, hunger, position, dimension, and biome are shared. Chat, inventory, server address, credentials, and automatic control are not shared.</p>
+      <form id="aiAdviceForm" class="form-grid">
+        <div class="field"><label>Bot context (optional)</label><select class="select" name="botId"><option value="">No bot context</option>${bots.map((bot) => `<option value="${UMB.esc(bot.id)}">${UMB.esc(bot.username)} (${UMB.esc(bot.edition)})</option>`).join('')}</select></div>
+        <div class="field field-full"><label for="aiAdviceQuestion">What do you want advice about?</label><textarea class="textarea" id="aiAdviceQuestion" name="question" maxlength="2000" rows="3" required placeholder="How can I make this Java bot safer when exploring at night?"></textarea></div>
+        <div class="field field-full"><button class="btn btn-primary" type="submit" ${aiProvider.available ? '' : 'disabled'}>Ask for advice</button></div>
+      </form>
+      <pre id="aiAdviceResult" class="log-box hidden" role="status" aria-live="polite" style="white-space:pre-wrap"></pre>
+    </div>
   `;
+  el.querySelector('#aiAdviceForm').onsubmit = async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const button = form.querySelector('button[type="submit"]');
+    const result = el.querySelector('#aiAdviceResult');
+    const values = new FormData(form);
+    button.disabled = true;
+    result.classList.remove('hidden');
+    result.textContent = 'Waiting for the selected AI provider…';
+    try {
+      const response = await UMB.api('/ai/advice', {
+        method: 'POST',
+        body: {
+          question: values.get('question'),
+          ...(values.get('botId') ? { botId: values.get('botId') } : {}),
+        },
+      });
+      result.textContent = `${response.provider} · ${response.model}\n\n${response.advice}`;
+    } catch (err) {
+      result.textContent = err.message;
+      UMB.toast(err.message, 'error');
+    } finally {
+      button.disabled = false;
+    }
+  };
   el.querySelector('#survTaskForm').onsubmit = async (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
@@ -257,44 +298,310 @@ UMB.views.events = async (el) => {
   });
 };
 
+const RADAR_HOSTILES = /blaze|cave_spider|creeper|drowned|elder_guardian|endermite|evoker|ghast|guardian|hoglin|husk|magma_cube|phantom|piglin_brute|pillager|ravager|shulker|silverfish|skeleton|slime|spider|stray|vex|vindicator|witch|wither_skeleton|warden|zoglin|zombie/i;
+
+function getRadarContacts(world, options) {
+  const origin = world.position;
+  if (!origin) return [];
+  const players = world.players || [];
+  const playerNames = new Set(players.map((player) => player.username));
+  const contacts = [];
+
+  if (options.players) {
+    for (const player of players) {
+      if (!player.position) continue;
+      contacts.push({ name: player.username, type: 'player', position: player.position, category: 'player' });
+    }
+  }
+  if (options.entities) {
+    for (const entity of world.entities || []) {
+      if (!entity.position || entity.type === 'player' || playerNames.has(entity.name)) continue;
+      const label = `${entity.name || ''} ${entity.type || ''}`;
+      const category = /item|experience_orb/i.test(label) ? 'item' : RADAR_HOSTILES.test(label) ? 'hostile' : 'neutral';
+      contacts.push({ name: entity.name || entity.type || 'entity', type: entity.type || 'unknown', position: entity.position, category });
+    }
+  }
+
+  return contacts
+    .map((contact) => {
+      const dx = Number(contact.position.x) - Number(origin.x);
+      const dz = Number(contact.position.z) - Number(origin.z);
+      return { ...contact, dx, dz, distance: Math.hypot(dx, dz) };
+    })
+    .filter((contact) => Number.isFinite(contact.distance) && contact.distance <= options.range);
+}
+
+function drawWorldRadar(canvas, world, options) {
+  if (!canvas) return;
+  const size = canvas.getBoundingClientRect().width;
+  if (!size) return;
+  const scale = window.devicePixelRatio || 1;
+  canvas.width = Math.round(size * scale);
+  canvas.height = Math.round(size * scale);
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  ctx.setTransform(scale, 0, 0, scale, 0, 0);
+  ctx.clearRect(0, 0, size, size);
+
+  const center = size / 2;
+  const radius = size * 0.43;
+  ctx.fillStyle = '#0b1218';
+  ctx.beginPath();
+  ctx.arc(center, center, radius, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(74, 222, 128, 0.34)';
+  ctx.lineWidth = 1;
+  for (const fraction of [1 / 3, 2 / 3, 1]) {
+    ctx.beginPath();
+    ctx.arc(center, center, radius * fraction, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.setLineDash([3, 5]);
+  ctx.beginPath();
+  ctx.moveTo(center - radius, center);
+  ctx.lineTo(center + radius, center);
+  ctx.moveTo(center, center - radius);
+  ctx.lineTo(center, center + radius);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  const yaw = Number(world.yaw) || 0;
+  const toScreen = (point) => {
+    const dx = Number(point.x) - Number(world.position?.x);
+    const dz = Number(point.z) - Number(world.position?.z);
+    const right = dx * Math.cos(yaw) + dz * Math.sin(yaw);
+    const forward = -dx * Math.sin(yaw) + dz * Math.cos(yaw);
+    return {
+      x: center + (right / options.range) * radius,
+      y: center - (forward / options.range) * radius,
+      distance: Math.hypot(dx, dz),
+    };
+  };
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(center, center, radius, 0, Math.PI * 2);
+  ctx.clip();
+  const path = world.pathfinding?.path || [];
+  if (path.length > 1 && world.position) {
+    ctx.beginPath();
+    let penDown = false;
+    for (const point of path) {
+      const plotted = toScreen(point);
+      if (plotted.distance > options.range) {
+        penDown = false;
+        continue;
+      }
+      if (penDown) ctx.lineTo(plotted.x, plotted.y);
+      else ctx.moveTo(plotted.x, plotted.y);
+      penDown = true;
+    }
+    ctx.strokeStyle = '#c4b5fd';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
+
+  const colors = { player: '#38bdf8', hostile: '#fb7185', item: '#facc15', neutral: '#4ade80' };
+  for (const contact of getRadarContacts(world, options)) {
+    const plotted = toScreen(contact.position);
+    ctx.beginPath();
+    ctx.arc(plotted.x, plotted.y, contact.category === 'player' ? 5 : 4, 0, Math.PI * 2);
+    ctx.fillStyle = colors[contact.category];
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(11, 15, 20, 0.9)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  ctx.fillStyle = '#4ade80';
+  ctx.beginPath();
+  ctx.moveTo(center, center - 9);
+  ctx.lineTo(center + 7, center + 6);
+  ctx.lineTo(center, center + 3);
+  ctx.lineTo(center - 7, center + 6);
+  ctx.closePath();
+  ctx.fill();
+}
+
 UMB.views.world = async (el) => {
   const bots = await UMB.api('/bots');
   if (!bots.length) {
     el.innerHTML = `<div class="card empty">Create a bot to inspect live world awareness.</div>`;
     return;
   }
-  const selectedId = UMB._worldBotId && bots.some((b) => b.id === UMB._worldBotId) ? UMB._worldBotId : bots[0].id;
-  const world = await UMB.api(`/bots/${selectedId}/world`);
-  el.innerHTML = `
-    <div class="card" style="margin-bottom:14px">
-      <div class="toolbar">
-        <label class="muted">Select Bot:</label>
-        <select class="select" id="worldBotSel" style="width:240px">${bots.map((b) => `<option value="${b.id}" ${b.id === selectedId ? 'selected' : ''}>${UMB.esc(b.username)} (${b.edition} · ${b.state})</option>`).join('')}</select>
-        <button class="btn btn-sm" id="worldRefresh">Refresh</button>
+  const selectedId = UMB._worldBotId && bots.some((bot) => bot.id === UMB._worldBotId) ? UMB._worldBotId : bots[0].id;
+  const selectedBot = bots.find((bot) => bot.id === selectedId);
+  const options = { range: 32, players: true, entities: true };
+  let world = await UMB.api(`/bots/${selectedId}/world`);
+  let refreshing = false;
+  let pathSettingsOpen = false;
+  let pathSettingsDirty = false;
+  let pathSettingsDraft = {
+    allowDig: false,
+    allowScaffolding: false,
+    avoidHostileMobs: true,
+    maxDropDown: 3,
+    ...(world.pathfinding?.settings || {}),
+  };
+
+  const render = () => {
+    const path = world.pathfinding;
+    const pathStatus = selectedBot.edition === 'bedrock'
+      ? 'Basic steering · block pathfinding unavailable'
+      : path
+        ? `${path.status} · ${path.pathLength} nodes · ${path.visitedNodes} visited`
+        : 'Waiting for path data';
+    el.innerHTML = `
+      <div class="card world-toolbar" style="margin-bottom:14px">
+        <div class="toolbar">
+          <label class="muted" for="worldBotSel">Select Bot:</label>
+          <select class="select" id="worldBotSel">${bots.map((bot) => `<option value="${bot.id}" ${bot.id === selectedId ? 'selected' : ''}>${UMB.esc(bot.username)} (${bot.edition} · ${bot.state})</option>`).join('')}</select>
+          <button class="btn btn-sm" id="worldRefresh">Refresh</button>
+          <span class="muted" id="radarLiveStatus" role="status" aria-live="polite">Live updates every 5 seconds</span>
+        </div>
       </div>
-    </div>
-    ${world.note ? `<div class="notice">${UMB.esc(world.note)}</div>` : ''}
-    <div class="grid grid-4" style="margin-bottom:14px">
-      <div class="stat-card"><div class="stat-label">Position</div><div class="stat-value mono" style="font-size:18px">${world.position ? `${world.position.x}, ${world.position.y}, ${world.position.z}` : '—'}</div></div>
-      <div class="stat-card"><div class="stat-label">Dimension</div><div class="stat-value" style="font-size:18px">${UMB.esc(world.dimension || '—')}</div></div>
-      <div class="stat-card"><div class="stat-label">Biome</div><div class="stat-value" style="font-size:18px">${UMB.esc(world.biome || 'N/A')}</div></div>
-      <div class="stat-card"><div class="stat-label">Block Below</div><div class="stat-value mono" style="font-size:16px">${UMB.esc(world.blockBelow || 'N/A')}</div></div>
-    </div>
-    <div class="grid grid-2">
-      <div class="card"><div class="card-head"><h3 class="card-title">Nearby Players (${world.players?.length || 0})</h3></div>
-        <div class="table-wrap"><table><thead><tr><th>Username</th><th>Distance</th><th>Coords</th></tr></thead><tbody>
-          ${(world.players || []).map((p) => `<tr><td>${UMB.esc(p.username)}</td><td>${p.distance ?? '—'}m</td><td class="mono">${p.position ? `${p.position.x}, ${p.position.y}, ${p.position.z}` : '—'}</td></tr>`).join('') || '<tr><td colspan="3" class="empty">None visible.</td></tr>'}
-        </tbody></table></div>
+      ${world.note ? `<div class="notice">${UMB.esc(world.note)}</div>` : ''}
+      <div class="grid grid-stats world-stats" style="margin-bottom:14px">
+        <div class="stat-card"><div class="stat-label">Position</div><div class="stat-value mono" style="font-size:18px">${world.position ? `${world.position.x}, ${world.position.y}, ${world.position.z}` : '—'}</div></div>
+        <div class="stat-card"><div class="stat-label">Dimension</div><div class="stat-value" style="font-size:18px">${UMB.esc(world.dimension || '—')}</div></div>
+        <div class="stat-card"><div class="stat-label">Biome</div><div class="stat-value" style="font-size:18px">${UMB.esc(world.biome || 'N/A')}</div></div>
+        <div class="stat-card"><div class="stat-label">Block Below</div><div class="stat-value mono" style="font-size:16px">${UMB.esc(world.blockBelow || 'N/A')}</div></div>
       </div>
-      <div class="card"><div class="card-head"><h3 class="card-title">Nearby Entities (${world.entities?.length || 0})</h3></div>
-        <div class="table-wrap"><table><thead><tr><th>Name</th><th>Type</th><th>Distance</th></tr></thead><tbody>
-          ${(world.entities || []).map((e) => `<tr><td>${UMB.esc(e.name)}</td><td>${UMB.esc(e.type)}</td><td>${e.distance ?? '—'}m</td></tr>`).join('') || '<tr><td colspan="3" class="empty">None nearby.</td></tr>'}
-        </tbody></table></div>
+      <div class="card radar-card" style="margin-bottom:14px">
+        <div class="card-head">
+          <div><h3 class="card-title">Live Tactical Radar</h3><span class="muted">Bot heading is always at the top</span></div>
+          <span class="badge badge-${world.position ? 'online' : 'offline'}">${world.position ? 'TRACKING' : 'BOT OFFLINE'}</span>
+        </div>
+        <div class="radar-controls">
+          <label>Range <select class="select" id="radarRange"><option value="16">16 blocks</option><option value="32">32 blocks</option><option value="64">64 blocks</option></select></label>
+          <label><input type="checkbox" id="radarPlayers" checked /> Players</label>
+          <label><input type="checkbox" id="radarEntities" checked /> Entities</label>
+        </div>
+        <div class="radar-stage">
+          <canvas id="worldRadar" aria-label="Top-down radar showing nearby players, entities, and the current route"></canvas>
+          <div class="radar-sweep" aria-hidden="true"></div>
+          <span class="radar-forward" aria-hidden="true">FRONT</span>
+        </div>
+        <div class="radar-legend">
+          <span><i class="radar-key player"></i>Player</span><span><i class="radar-key hostile"></i>Hostile</span>
+          <span><i class="radar-key neutral"></i>Other</span><span><i class="radar-key route"></i>Path</span>
+        </div>
+        <div class="radar-path-status"><strong>Navigation:</strong> ${UMB.esc(pathStatus)}${path?.cost !== null && path?.cost !== undefined ? ` · cost ${UMB.esc(path.cost)} · ${UMB.esc(path.timeMs ?? '—')} ms` : ''}</div>
+        ${selectedBot.edition === 'java' ? `
+          <details class="pathfinding-settings" ${pathSettingsOpen ? 'open' : ''}>
+            <summary>Java pathfinding safety settings</summary>
+            <p class="muted">Changes apply to this bot immediately. Digging and scaffolding can alter the authorized server world; both are off by default.</p>
+            <form id="pathfindingSettingsForm">
+              <label><input type="checkbox" name="avoidHostileMobs" ${pathSettingsDraft.avoidHostileMobs ? 'checked' : ''}> Avoid hostile mobs when possible</label>
+              <label><input type="checkbox" name="allowDig" ${pathSettingsDraft.allowDig ? 'checked' : ''}> Allow breaking blocks to make a route</label>
+              <label><input type="checkbox" name="allowScaffolding" ${pathSettingsDraft.allowScaffolding ? 'checked' : ''}> Allow placing dirt/cobblestone scaffolding</label>
+              <label>Maximum safe drop
+                <select class="select" name="maxDropDown">
+                  ${[1, 2, 3, 4].map((blocks) => `<option value="${blocks}" ${Number(pathSettingsDraft.maxDropDown) === blocks ? 'selected' : ''}>${blocks} block${blocks === 1 ? '' : 's'}</option>`).join('')}
+                </select>
+              </label>
+              <button class="btn btn-sm btn-primary" type="submit">Save pathfinding settings</button>
+            </form>
+          </details>
+        ` : '<div class="radar-path-status muted">Bedrock uses direct steering; Java A* pathfinding settings are unavailable.</div>'}
       </div>
-    </div>
-  `;
-  el.querySelector('#worldBotSel').onchange = (e) => { UMB._worldBotId = e.target.value; UMB.views.world(el); };
-  el.querySelector('#worldRefresh').onclick = () => UMB.views.world(el);
+      <div class="grid grid-2">
+        <div class="card"><div class="card-head"><h3 class="card-title">Nearby Players (${world.players?.length || 0})</h3></div>
+          <div class="table-wrap"><table><thead><tr><th>Username</th><th>Distance</th><th>Coords</th></tr></thead><tbody>
+            ${(world.players || []).map((player) => `<tr><td>${UMB.esc(player.username)}</td><td>${player.distance ?? '—'}m</td><td class="mono">${player.position ? `${player.position.x}, ${player.position.y}, ${player.position.z}` : '—'}</td></tr>`).join('') || '<tr><td colspan="3" class="empty">None visible.</td></tr>'}
+          </tbody></table></div>
+        </div>
+        <div class="card"><div class="card-head"><h3 class="card-title">Nearby Entities (${world.entities?.length || 0})</h3></div>
+          <div class="table-wrap"><table><thead><tr><th>Name</th><th>Type</th><th>Distance</th></tr></thead><tbody>
+            ${(world.entities || []).map((entity) => `<tr><td>${UMB.esc(entity.name)}</td><td>${UMB.esc(entity.type)}</td><td>${entity.distance ?? '—'}m</td></tr>`).join('') || '<tr><td colspan="3" class="empty">None nearby.</td></tr>'}
+          </tbody></table></div>
+        </div>
+      </div>
+    `;
+
+    const range = el.querySelector('#radarRange');
+    const players = el.querySelector('#radarPlayers');
+    const entities = el.querySelector('#radarEntities');
+    const redraw = () => drawWorldRadar(el.querySelector('#worldRadar'), world, options);
+    range.value = String(options.range);
+    players.checked = options.players;
+    entities.checked = options.entities;
+    range.onchange = () => { options.range = Number(range.value); redraw(); };
+    players.onchange = () => { options.players = players.checked; redraw(); };
+    entities.onchange = () => { options.entities = entities.checked; redraw(); };
+    const pathSettings = el.querySelector('.pathfinding-settings');
+    if (pathSettings) {
+      pathSettings.ontoggle = () => { pathSettingsOpen = pathSettings.open; };
+      const form = pathSettings.querySelector('#pathfindingSettingsForm');
+      form.onchange = (event) => {
+        const input = event.target;
+        if (input.name === 'maxDropDown') pathSettingsDraft.maxDropDown = Number(input.value);
+        else pathSettingsDraft[input.name] = input.checked;
+        pathSettingsDirty = true;
+      };
+      form.onsubmit = async (event) => {
+        event.preventDefault();
+        const button = form.querySelector('button[type="submit"]');
+        button.disabled = true;
+        try {
+          await UMB.api(`/bots/${selectedId}`, {
+            method: 'PATCH',
+            body: { settings: { pathfinding: pathSettingsDraft } },
+          });
+          pathSettingsDirty = false;
+          UMB.toast('Java pathfinding settings saved and applied');
+          await refreshWorld();
+        } catch (err) {
+          UMB.toast(err.message, 'error');
+        } finally {
+          button.disabled = false;
+        }
+      };
+    }
+    el.querySelector('#worldBotSel').onchange = (event) => {
+      UMB._worldBotId = event.target.value;
+      UMB.navigate('world');
+    };
+    el.querySelector('#worldRefresh').onclick = refreshWorld;
+    redraw();
+  };
+
+  async function refreshWorld() {
+    if (refreshing || !el.querySelector('#worldRadar')) return;
+    refreshing = true;
+    const status = el.querySelector('#radarLiveStatus');
+    if (status) status.textContent = 'Refreshing…';
+    try {
+      const nextWorld = await UMB.api(`/bots/${selectedId}/world`);
+      if (!el.querySelector('#worldRadar')) return;
+      world = nextWorld;
+      if (!pathSettingsDirty && selectedBot.edition === 'java') {
+        pathSettingsDraft = {
+          allowDig: false,
+          allowScaffolding: false,
+          avoidHostileMobs: true,
+          maxDropDown: 3,
+          ...(world.pathfinding?.settings || {}),
+        };
+      }
+      render();
+      const liveStatus = el.querySelector('#radarLiveStatus');
+      if (liveStatus) liveStatus.textContent = `Live · updated ${new Date().toLocaleTimeString()}`;
+    } catch (err) {
+      const liveStatus = el.querySelector('#radarLiveStatus');
+      if (liveStatus) {
+        liveStatus.textContent = 'Update failed';
+        liveStatus.title = err.message;
+      }
+    } finally {
+      refreshing = false;
+    }
+  }
+
+  render();
+  const refreshTimer = window.setInterval(refreshWorld, 5000);
+  UMB._viewCleanup = () => window.clearInterval(refreshTimer);
 };
 
 UMB.views.tasks = async (el) => {

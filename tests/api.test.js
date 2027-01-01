@@ -37,11 +37,29 @@ test('Full REST API lifecycle, dashboard HTML serving, backups, and auth enforce
     assert.equal(htmlRes.status, 200);
     const html = await htmlRes.text();
     assert.ok(html.includes('Ultimate Minecraft Bot Platform'));
+    assert.ok(html.includes('/manifest.webmanifest'));
+    assert.ok(html.includes('serverHealthStatus'));
+
+    const manifestRes = await fetch(`${base}/manifest.webmanifest`);
+    assert.equal(manifestRes.status, 200);
+    const manifest = await manifestRes.json();
+    assert.equal(manifest.display, 'standalone');
+    assert.equal(manifest.start_url, '/');
+    const serviceWorkerRes = await fetch(`${base}/service-worker.js`);
+    assert.equal(serviceWorkerRes.status, 200);
 
     // Health & docs
     const health = await reqJson(base, '/api/health');
     assert.equal(health.status, 200);
     assert.equal(health.data.status, 'ok');
+    const aiProvider = await reqJson(base, '/api/ai/provider');
+    assert.equal(aiProvider.status, 200);
+    assert.equal(aiProvider.data.available, false);
+    const unavailableAdvice = await reqJson(base, '/api/ai/advice', {
+      method: 'POST',
+      body: { question: 'How do I stay safe at night?' },
+    });
+    assert.equal(unavailableAdvice.status, 503);
     const docs = await reqJson(base, '/api/docs');
     assert.ok(docs.data.endpoints.length >= 20);
 
@@ -74,6 +92,21 @@ test('Full REST API lifecycle, dashboard HTML serving, backups, and auth enforce
     const detail = await reqJson(base, `/api/bots/${bot.data.id}`);
     assert.equal(detail.status, 200);
     assert.equal(detail.data.username, 'ApiBot01');
+
+    const pathSettings = await reqJson(base, `/api/bots/${bot.data.id}`, {
+      method: 'PATCH',
+      body: { settings: { pathfinding: { allowDig: true, maxDropDown: 4 } } },
+    });
+    assert.equal(pathSettings.status, 200);
+    const updatedPathSettings = await reqJson(base, `/api/bots/${bot.data.id}`, {
+      method: 'PATCH',
+      body: { settings: { pathfinding: { avoidHostileMobs: false } } },
+    });
+    assert.equal(updatedPathSettings.status, 200);
+    const world = await reqJson(base, `/api/bots/${bot.data.id}/world`);
+    assert.equal(world.data.pathfinding.settings.allowDig, true);
+    assert.equal(world.data.pathfinding.settings.maxDropDown, 4);
+    assert.equal(world.data.pathfinding.settings.avoidHostileMobs, false);
 
     // Groups
     const grp = await reqJson(base, '/api/groups', {

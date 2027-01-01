@@ -240,3 +240,107 @@ test('CommandService, ChatAutomation, EventAutomation, and BotManager limits wor
     env.cleanup();
   }
 });
+
+test('BehaviourAI queues auto-eat once while a matching task is pending', () => {
+  const queued = [];
+  const bot = {
+    id: 'ai-test-bot',
+    username: 'AiTestBot',
+    automationPaused: false,
+    currentActivity: 'active',
+    currentTask: null,
+    settings: {},
+    engine: {
+      state: 'online',
+      hasCapability: (capability) => capability === 'autoEat',
+      getHealth: () => ({ health: 18, food: 8 }),
+      getWorldState: () => ({ entities: [] }),
+    },
+    getBehaviourProfile: () => ({ settings: { autoEat: true, eatThreshold: 12 } }),
+  };
+  const ai = new BehaviourAI({
+    db: { run() {} },
+    botManager: { bots: new Map([[bot.id, bot]]) },
+    navigationService: { execute: async () => ({ started: true }) },
+    taskQueue: {
+      enqueue(task) {
+        queued.push({ ...task, status: 'queued' });
+      },
+      listTasks({ botId }) {
+        return queued.filter((task) => task.botId === botId);
+      },
+    },
+    logger: createLogger({ silent: true }),
+  });
+
+  assert.equal(ai.evaluateBot(bot), 'eat');
+  assert.equal(ai.evaluateBot(bot), null);
+  assert.equal(queued.length, 1);
+});
+
+test('BehaviourAI returns home once after respawn when the profile enables it', () => {
+  let homeTrips = 0;
+  const bot = {
+    id: 'respawn-test-bot',
+    username: 'RespawnBot',
+    automationPaused: false,
+    currentActivity: 'active',
+    currentTask: null,
+    lastRespawnAt: Date.now(),
+    home: { x: 10, y: 64, z: 10 },
+    settings: {},
+    engine: {
+      state: 'online',
+      hasCapability: () => false,
+      getHealth: () => ({ health: 20, food: 20 }),
+      navigationStatus: { active: false },
+      getWorldState: () => ({ entities: [] }),
+    },
+    getBehaviourProfile: () => ({ settings: { returnHomeOnRespawn: true } }),
+  };
+  const ai = new BehaviourAI({
+    db: { run() {} },
+    botManager: { bots: new Map([[bot.id, bot]]) },
+    navigationService: { execute: async () => { homeTrips += 1; return { started: true }; } },
+    taskQueue: { enqueue() {}, listTasks: () => [] },
+    logger: createLogger({ silent: true }),
+  });
+
+  assert.equal(ai.evaluateBot(bot), 'goHome');
+  assert.equal(ai.evaluateBot(bot), null);
+  assert.equal(homeTrips, 1);
+});
+
+test('BehaviourAI does not enqueue multiple nearby-item collection tasks', () => {
+  const queued = [];
+  const bot = {
+    id: 'collect-test-bot',
+    username: 'CollectBot',
+    automationPaused: false,
+    currentActivity: 'active',
+    currentTask: null,
+    settings: {},
+    engine: {
+      state: 'online',
+      hasCapability: (capability) => capability === 'itemCollect',
+      getHealth: () => ({ health: 20, food: 20 }),
+      navigationStatus: { active: false },
+      getWorldState: () => ({ entities: [{ name: 'item', distance: 4 }] }),
+    },
+    getBehaviourProfile: () => ({ settings: { autoCollect: true } }),
+  };
+  const ai = new BehaviourAI({
+    db: { run() {} },
+    botManager: { bots: new Map([[bot.id, bot]]) },
+    navigationService: { execute: async () => ({ started: true }) },
+    taskQueue: {
+      enqueue(task) { queued.push({ ...task, status: 'queued' }); },
+      listTasks: ({ botId }) => queued.filter((task) => task.botId === botId),
+    },
+    logger: createLogger({ silent: true }),
+  });
+
+  assert.equal(ai.evaluateBot(bot), 'collect');
+  assert.equal(ai.evaluateBot(bot), null);
+  assert.equal(queued.length, 1);
+});

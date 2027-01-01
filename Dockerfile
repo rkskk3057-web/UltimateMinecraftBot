@@ -1,8 +1,12 @@
 FROM node:22-bookworm-slim
 
-# Native build deps only if raknet-native needs fallback compilation
+# Native build deps for raknet-native fallback compilation
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
+    build-essential \
+    cmake \
+    python3 \
+    pkg-config \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app

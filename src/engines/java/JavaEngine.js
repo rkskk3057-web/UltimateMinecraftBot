@@ -17,6 +17,52 @@ const CONTROL_MAP = {
   sneak: 'sneak',
 };
 
+const HAZARD_BLOCKS = ['magma_block', 'cactus', 'sweet_berry_bush', 'powder_snow', 'campfire', 'soul_campfire'];
+const HOSTILE_ENTITIES = [
+  'blaze', 'cave_spider', 'creeper', 'drowned', 'elder_guardian', 'endermite', 'evoker', 'ghast',
+  'guardian', 'hoglin', 'husk', 'magma_cube', 'phantom', 'piglin_brute', 'pillager', 'ravager',
+  'shulker', 'silverfish', 'skeleton', 'slime', 'spider', 'stray', 'vex', 'vindicator', 'witch',
+  'wither_skeleton', 'warden', 'zoglin', 'zombie',
+];
+
+function normalizePathfindingSettings(settings = {}) {
+  if (!settings || typeof settings !== 'object' || Array.isArray(settings)) settings = {};
+  const dropDown = Number(settings.maxDropDown);
+  return {
+    allowDig: settings.allowDig === true,
+    allowScaffolding: settings.allowScaffolding === true,
+    avoidHostileMobs: settings.avoidHostileMobs !== false,
+    maxDropDown: Number.isInteger(dropDown) ? Math.min(4, Math.max(1, dropDown)) : 3,
+  };
+}
+
+function configureSafeMovements(movements, registry, rawSettings = {}) {
+  const settings = normalizePathfindingSettings(rawSettings);
+  movements.canDig = settings.allowDig;
+  movements.allow1by1towers = settings.allowScaffolding;
+  movements.allowEntityDetection = true;
+  movements.allowParkour = true;
+  movements.allowSprinting = true;
+  movements.dontCreateFlow = true;
+  movements.dontMineUnderFallingBlock = true;
+  movements.maxDropDown = settings.maxDropDown;
+  movements.infiniteLiquidDropdownDistance = false;
+  movements.liquidCost = 4;
+  movements.entityCost = 4;
+  if (!settings.allowScaffolding) movements.scafoldingBlocks = [];
+
+  for (const name of HAZARD_BLOCKS) {
+    const block = registry.blocksByName[name];
+    if (block) movements.blocksToAvoid.add(block.id);
+  }
+  if (settings.avoidHostileMobs) {
+    for (const name of HOSTILE_ENTITIES) {
+      if (registry.entitiesByName[name]) movements.entitiesToAvoid.add(name);
+    }
+  }
+  return movements;
+}
+
 function categorizeItem(name = '') {
   const n = name.toLowerCase();
   if (/bread|apple|beef|pork|chicken|mutton|rabbit|cod|salmon|carrot|potato|beetroot|cookie|cake|pie|stew|soup|berry|melon|kelp/.test(n)) {
@@ -46,6 +92,16 @@ class JavaEngine extends BaseEngine {
     this.lastFood = null;
     this.lastInventorySig = '';
     this.navigationStatus = { active: false, mode: 'idle', target: null };
+    this.pathfinding = {
+      status: 'idle',
+      path: [],
+      pathLength: 0,
+      cost: null,
+      timeMs: null,
+      visitedNodes: 0,
+      generatedNodes: 0,
+      settings: normalizePathfindingSettings(botConfig.settings?.pathfinding),
+    };
   }
 
   getCapabilities() {
@@ -111,8 +167,7 @@ class JavaEngine extends BaseEngine {
           clearTimeout(connectTimeout);
           try {
             this.mcData = require('minecraft-data')(bot.version);
-            const defaultMove = new Movements(bot);
-            defaultMove.canDig = false; // safe default on servers
+            const defaultMove = configureSafeMovements(new Movements(bot), bot.registry, this.pathfinding.settings);
             bot.pathfinder.setMovements(defaultMove);
           } catch {
             // pathfinder movements optional if version metadata missing
@@ -171,6 +226,7 @@ class JavaEngine extends BaseEngine {
 
         bot.on('death', () => {
           this.navigationStatus = { active: false, mode: 'idle', target: null };
+          this.resetPathfinding();
           this.emit('died', { position: roundPos(bot.entity?.position) });
         });
 
@@ -201,11 +257,29 @@ class JavaEngine extends BaseEngine {
 
         bot.on('goal_reached', () => {
           this.navigationStatus = { active: false, mode: 'idle', target: null };
+          this.resetPathfinding();
           this.emit('navigationCompleted', { position: roundPos(bot.entity?.position) });
+        });
+
+        bot.on('path_update', (result) => {
+          const path = Array.isArray(result.path) ? result.path : [];
+          this.pathfinding = {
+            status: result.status || 'unknown',
+            path: path
+              .filter((point) => point && [point.x, point.y, point.z].every(Number.isFinite))
+              .slice(0, 200)
+              .map((point) => roundPos(point)),
+            pathLength: path.length,
+            cost: Number.isFinite(result.cost) ? Number(result.cost.toFixed(2)) : null,
+            timeMs: Number.isFinite(result.time) ? Number(result.time.toFixed(1)) : null,
+            visitedNodes: Number(result.visitedNodes) || 0,
+            generatedNodes: Number(result.generatedNodes) || 0,
+          };
         });
 
         bot.on('path_reset', (reason) => {
           if (reason === 'stuck') {
+            this.resetPathfinding('stuck');
             this.emit('navigationFailed', { reason: 'Bot path stuck' });
           }
         });
@@ -233,6 +307,7 @@ class JavaEngine extends BaseEngine {
           const wasOnline = this.state === 'online';
           this.bot = null;
           this.navigationStatus = { active: false, mode: 'idle', target: null };
+          this.resetPathfinding();
           this.state = 'offline';
           this.connectedAt = null;
           this.emit('stateChange', { state: this.state, reason: reason || 'disconnected' });
@@ -281,6 +356,32 @@ class JavaEngine extends BaseEngine {
     }
   }
 
+  resetPathfinding(status = 'idle') {
+    this.pathfinding = {
+      status,
+      path: [],
+      pathLength: 0,
+      cost: null,
+      timeMs: null,
+      visitedNodes: 0,
+      generatedNodes: 0,
+      settings: normalizePathfindingSettings(this.config.settings?.pathfinding),
+    };
+  }
+
+  updatePathfindingSettings(settings = {}) {
+    const normalized = normalizePathfindingSettings(settings);
+    this.config.settings = { ...(this.config.settings || {}), pathfinding: normalized };
+    if (this.bot && this.state === 'online' && this.bot.pathfinder) {
+      const movements = configureSafeMovements(new Movements(this.bot), this.bot.registry, normalized);
+      this.bot.pathfinder.setMovements(movements);
+      this.resetPathfinding('replanning');
+    } else {
+      this.pathfinding.settings = normalized;
+    }
+    return normalized;
+  }
+
   cleanupBot() {
     this.stopPingPolling();
     if (this.bot) {
@@ -322,6 +423,7 @@ class JavaEngine extends BaseEngine {
     }
     this.followTarget = null;
     this.navigationStatus = { active: false, mode: 'idle', target: null };
+    this.resetPathfinding();
     this.state = 'offline';
     this.connectedAt = null;
     this.emit('stateChange', { state: this.state });
@@ -370,6 +472,7 @@ class JavaEngine extends BaseEngine {
     }
     this.followTarget = null;
     this.navigationStatus = { active: false, mode: 'idle', target: null };
+    this.resetPathfinding();
     return { stopped: true };
   }
 
@@ -389,6 +492,7 @@ class JavaEngine extends BaseEngine {
     }
     const goal = new goals.GoalBlock(Math.floor(tx), Math.floor(ty), Math.floor(tz));
     this.navigationStatus = { active: true, mode: 'goto', target: { x: tx, y: ty, z: tz } };
+    this.resetPathfinding('searching');
     this.bot.pathfinder.setGoal(goal);
     return { started: true, target: { x: tx, y: ty, z: tz } };
   }
@@ -402,6 +506,7 @@ class JavaEngine extends BaseEngine {
     const goal = new goals.GoalFollow(player.entity, Number(distance) || 3);
     this.followTarget = username;
     this.navigationStatus = { active: true, mode: 'follow', target: username, distance: Number(distance) || 3 };
+    this.resetPathfinding('searching');
     this.bot.pathfinder.setGoal(goal, true);
     return { following: username, distance: Number(distance) || 3 };
   }
@@ -411,6 +516,7 @@ class JavaEngine extends BaseEngine {
     this.bot.pathfinder.setGoal(null);
     this.followTarget = null;
     this.navigationStatus = { active: false, mode: 'idle', target: null };
+    this.resetPathfinding();
     return { following: null };
   }
 
@@ -519,6 +625,7 @@ class JavaEngine extends BaseEngine {
         players: [],
         entities: [],
         navigation: this.navigationStatus,
+        pathfinding: this.pathfinding,
       };
     }
 
@@ -561,8 +668,9 @@ class JavaEngine extends BaseEngine {
       players: this.getPlayers(),
       entities,
       navigation: this.navigationStatus,
+      pathfinding: { ...this.pathfinding, settings: normalizePathfindingSettings(this.config.settings?.pathfinding) },
     };
   }
 }
 
-module.exports = { JavaEngine, categorizeItem };
+module.exports = { JavaEngine, categorizeItem, configureSafeMovements, normalizePathfindingSettings };

@@ -26,6 +26,10 @@
   let currentView = 'overview';
 
   UMB.navigate = async (view) => {
+    if (typeof UMB._viewCleanup === 'function') {
+      UMB._viewCleanup();
+      UMB._viewCleanup = null;
+    }
     if (!UMB.views[view]) view = 'overview';
     currentView = view;
     document.getElementById('pageTitle').textContent = TITLES[view] || view;
@@ -80,17 +84,21 @@
 
   function initSocket() {
     const statusEl = document.getElementById('socketStatus');
+    if (typeof window.io !== 'function') {
+      setConnectionStatus(statusEl, 'dot-err', 'Live updates unavailable');
+      return;
+    }
     const token = localStorage.getItem('umb_token');
     const socket = io({ auth: token ? { token } : undefined });
 
     socket.on('connect', () => {
-      statusEl.innerHTML = '<span class="dot dot-ok"></span> Live connected';
+      setConnectionStatus(statusEl, 'dot-ok', 'Live connected');
     });
     socket.on('disconnect', () => {
-      statusEl.innerHTML = '<span class="dot dot-off"></span> Reconnecting…';
+      setConnectionStatus(statusEl, 'dot-warn', 'Reconnecting…');
     });
     socket.on('connect_error', () => {
-      statusEl.innerHTML = '<span class="dot dot-err"></span> Disconnected';
+      setConnectionStatus(statusEl, 'dot-err', 'Live updates unavailable');
     });
 
     socket.on('bot:status', () => {
@@ -116,6 +124,93 @@
     });
     socket.on('metrics', () => {
       if (currentView === 'performance') UMB.refresh();
+    });
+  }
+
+  function setConnectionStatus(element, dotClass, message, title = message) {
+    if (!element) return;
+    const dot = document.createElement('span');
+    dot.className = `dot ${dotClass}`;
+    dot.setAttribute('aria-hidden', 'true');
+    element.replaceChildren(dot, document.createTextNode(message));
+    element.title = title;
+  }
+
+  function formatUptime(seconds) {
+    const total = Math.max(0, Number(seconds) || 0);
+    const days = Math.floor(total / 86400);
+    const hours = Math.floor((total % 86400) / 3600);
+    const minutes = Math.floor((total % 3600) / 60);
+    if (days) return `${days}d ${hours}h`;
+    if (hours) return `${hours}h ${minutes}m`;
+    return `${minutes}m`;
+  }
+
+  async function refreshServerHealth() {
+    const statusEl = document.getElementById('serverHealthStatus');
+    if (!statusEl) return;
+    try {
+      const response = await fetch('/api/health', { cache: 'no-store' });
+      if (!response.ok) throw new Error(`Health check returned HTTP ${response.status}`);
+      const health = await response.json();
+      if (health.status === 'ok' && health.database) {
+        setConnectionStatus(statusEl, 'dot-ok', 'Server online', `Server online · uptime ${formatUptime(health.uptimeSec)}`);
+      } else {
+        setConnectionStatus(statusEl, 'dot-warn', 'Server degraded', 'The server or database reported a problem');
+      }
+    } catch (err) {
+      setConnectionStatus(statusEl, 'dot-err', 'Server unreachable', `Health check failed: ${err.message}`);
+    }
+  }
+
+  function initServerHealth() {
+    refreshServerHealth();
+    window.setInterval(refreshServerHealth, 30000);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') refreshServerHealth();
+    });
+  }
+
+  function initPwa() {
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('/service-worker.js').catch((err) => {
+          console.error('Dashboard offline support could not be enabled:', err);
+        });
+      });
+    }
+
+    const installButton = document.getElementById('installAppBtn');
+    if (!installButton) return;
+    let installPrompt = null;
+
+    window.addEventListener('beforeinstallprompt', (event) => {
+      event.preventDefault();
+      installPrompt = event;
+      installButton.classList.remove('hidden');
+    });
+
+    installButton.addEventListener('click', async () => {
+      if (!installPrompt) {
+        UMB.toast('Use your browser menu to add this dashboard to the home screen.');
+        return;
+      }
+      const prompt = installPrompt;
+      installPrompt = null;
+      installButton.classList.add('hidden');
+      try {
+        await prompt.prompt();
+        const choice = await prompt.userChoice;
+        if (choice.outcome === 'accepted') UMB.toast('Dashboard added to your apps');
+      } catch (err) {
+        UMB.toast(`Could not install dashboard: ${err.message}`, 'error');
+      }
+    });
+
+    window.addEventListener('appinstalled', () => {
+      installPrompt = null;
+      installButton.classList.add('hidden');
+      UMB.toast('Dashboard installed');
     });
   }
 
@@ -161,6 +256,8 @@
   };
 
   // Boot
+  initPwa();
+  initServerHealth();
   initSocket();
   UMB.navigate('overview');
 })();
