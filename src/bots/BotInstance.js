@@ -171,6 +171,14 @@ class BotInstance {
       this.eventBus.emit('bot:event', { eventName: 'inventoryChanged', bot: this, payload });
     });
 
+    this.engine.on('worldTick', () => {
+      this.eventBus.emit('bot:radar', {
+        botId: this.id,
+        edition: this.edition,
+        world: this.engine.getWorldState(),
+      });
+    });
+
     this.engine.on('nearbyPlayer', (payload) => {
       this.eventBus.emit('bot:event', { eventName: 'nearbyPlayer', bot: this, payload });
     });

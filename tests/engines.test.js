@@ -182,6 +182,16 @@ test('JavaEngine connects to a real local minecraft-protocol test server, chats,
 
     engine.setMovement('forward', true);
     engine.stopMovement();
+
+    const viewer = await engine.startViewer({ firstPerson: true, viewDistance: 2 });
+    assert.equal(viewer.supported, true);
+    assert.equal(viewer.running, true);
+    assert.ok(viewer.port > 0);
+    const vRes = await fetch(`http://127.0.0.1:${viewer.port}/`);
+    assert.equal(vRes.status, 200);
+    engine.stopViewer();
+    assert.equal(engine.getViewerStatus().running, false);
+
     await engine.disconnect('Test complete');
     assert.equal(engine.state, 'offline');
   } finally {
@@ -219,9 +229,15 @@ test('BedrockEngine connects to a real local bedrock-protocol RakNet UDP server,
     createLogger({ silent: true })
   );
 
+  let radarTicks = 0;
+  engine.on('worldTick', () => { radarTicks += 1; });
+
   try {
     await engine.connect();
     assert.equal(engine.state, 'online');
+    assert.equal(engine.getViewerStatus().supported, false);
+    await assert.rejects(() => engine.startViewer(), /not supported by the bedrock engine/);
+
     engine.position = { x: 2, y: 64, z: -3 };
     engine.runtimeEntityId = 1;
 
@@ -232,6 +248,7 @@ test('BedrockEngine connects to a real local bedrock-protocol RakNet UDP server,
 
     assert.equal(receivedChat, 'Hello from Bedrock test!');
     assert.ok(receivedMove && receivedMove.position, 'Server should receive move_player packets');
+    assert.ok(radarTicks >= 1, 'BedrockEngine should emit worldTick for zero-delay 2D radar');
 
     engine.stopMovement();
     await engine.disconnect('Test complete');

@@ -110,6 +110,9 @@
     socket.on('bot:deleted', () => {
       if (['overview', 'bots'].includes(currentView)) UMB.refresh();
     });
+    socket.on('bot:radar', (data) => {
+      if (typeof UMB.onRadarTick === 'function') UMB.onRadarTick(data);
+    });
     socket.on('task:update', () => {
       if (currentView === 'tasks') UMB.refresh();
     });

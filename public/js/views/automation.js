@@ -427,13 +427,18 @@ function drawWorldRadar(canvas, world, options) {
 UMB.views.world = async (el) => {
   const bots = await UMB.api('/bots');
   if (!bots.length) {
-    el.innerHTML = `<div class="card empty">Create a bot to inspect live world awareness.</div>`;
+    UMB.onRadarTick = null;
+    el.innerHTML = `<div class="card empty">Create a bot to inspect live world awareness, 2D radar, and 3D screen.</div>`;
     return;
   }
   const selectedId = UMB._worldBotId && bots.some((bot) => bot.id === UMB._worldBotId) ? UMB._worldBotId : bots[0].id;
+  UMB._worldBotId = selectedId;
   const selectedBot = bots.find((bot) => bot.id === selectedId);
   const options = { range: 32, players: true, entities: true };
-  let world = await UMB.api(`/bots/${selectedId}/world`);
+  let [world, viewer] = await Promise.all([
+    UMB.api(`/bots/${selectedId}/world`),
+    UMB.api(`/bots/${selectedId}/viewer`),
+  ]);
   let refreshing = false;
   let pathSettingsOpen = false;
   let pathSettingsDirty = false;
@@ -506,6 +511,26 @@ UMB.views.world = async (el) => {
           </details>
         ` : '<div class="radar-path-status muted">Bedrock uses direct steering; Java A* pathfinding settings are unavailable.</div>'}
       </div>
+      <div class="card" style="margin-bottom:14px">
+        <div class="card-head">
+          <h3 class="card-title">Live 3D Bot Screen (${UMB.esc(selectedBot.edition.toUpperCase())})</h3>
+          <div class="toolbar">
+            ${viewer.supported
+              ? (viewer.running && viewer.port
+                  ? `<button class="btn btn-sm btn-danger" id="stop3dBtn">Stop 3D</button>
+                     <a class="btn btn-sm" href="${UMB.esc(`${window.location.protocol}//${window.location.hostname}:${viewer.port}/`)}" target="_blank" rel="noopener">Open Tab ↗</a>`
+                  : `<button class="btn btn-sm btn-primary" id="start3dBtn" ${selectedBot.state !== 'online' ? 'disabled' : ''}>Start 3D Screen</button>`)
+              : UMB.badge('Java Only', 'bedrock')}
+          </div>
+        </div>
+        ${
+          !viewer.supported
+            ? `<div class="empty" style="padding:28px 16px">${UMB.esc(viewer.note || '3D block screen is Java-only.')}</div>`
+            : viewer.running && viewer.port
+              ? `<iframe title="Bot 3D View" src="${UMB.esc(`${window.location.protocol}//${window.location.hostname}:${viewer.port}/`)}" style="width:100%;height:320px;border:1px solid var(--border);border-radius:10px;background:#000"></iframe>`
+              : `<div class="empty" style="padding:36px 16px">${selectedBot.state === 'online' ? 'Click <strong>Start 3D Screen</strong> to stream live first-person WebGL blocks &amp; entities.' : 'Start the Java bot first, then click <strong>Start 3D Screen</strong>.'}</div>`
+        }
+      </div>
       <div class="grid grid-2">
         <div class="card"><div class="card-head"><h3 class="card-title">Nearby Players (${world.players?.length || 0})</h3></div>
           <div class="table-wrap"><table><thead><tr><th>Username</th><th>Distance</th><th>Coords</th></tr></thead><tbody>
@@ -564,6 +589,18 @@ UMB.views.world = async (el) => {
       UMB.navigate('world');
     };
     el.querySelector('#worldRefresh').onclick = refreshWorld;
+    el.querySelector('#start3dBtn')?.addEventListener('click', async () => {
+      try {
+        viewer = await UMB.api(`/bots/${selectedId}/viewer/start`, { method: 'POST', body: { firstPerson: true, viewDistance: 4 } });
+        UMB.toast('3D Bot Screen started');
+        render();
+      } catch (err) { UMB.toast(err.message, 'error'); }
+    });
+    el.querySelector('#stop3dBtn')?.addEventListener('click', async () => {
+      viewer = await UMB.api(`/bots/${selectedId}/viewer/stop`, { method: 'POST' });
+      UMB.toast('3D Bot Screen stopped');
+      render();
+    });
     redraw();
   };
 
@@ -573,9 +610,13 @@ UMB.views.world = async (el) => {
     const status = el.querySelector('#radarLiveStatus');
     if (status) status.textContent = 'Refreshing…';
     try {
-      const nextWorld = await UMB.api(`/bots/${selectedId}/world`);
+      const [nextWorld, nextViewer] = await Promise.all([
+        UMB.api(`/bots/${selectedId}/world`),
+        UMB.api(`/bots/${selectedId}/viewer`),
+      ]);
       if (!el.querySelector('#worldRadar')) return;
       world = nextWorld;
+      viewer = nextViewer;
       if (!pathSettingsDirty && selectedBot.edition === 'java') {
         pathSettingsDraft = {
           allowDig: false,
@@ -600,8 +641,24 @@ UMB.views.world = async (el) => {
   }
 
   render();
+  UMB.onRadarTick = (pkt) => {
+    const radarCanvas = el.querySelector('#worldRadar');
+    if (!radarCanvas || !document.body.contains(radarCanvas) || pkt.botId !== selectedId) return;
+    world = pkt.world;
+    drawWorldRadar(radarCanvas, world, options);
+    const statVals = el.querySelectorAll('.world-stats .stat-value');
+    if (statVals[0]) statVals[0].textContent = world.position ? `${world.position.x}, ${world.position.y}, ${world.position.z}` : '—';
+    if (statVals[1]) statVals[1].textContent = world.dimension || '—';
+    if (statVals[2]) statVals[2].textContent = world.biome || 'N/A';
+    if (statVals[3]) statVals[3].textContent = world.blockBelow || 'N/A';
+    const liveStatus = el.querySelector('#radarLiveStatus');
+    if (liveStatus) liveStatus.textContent = 'Live · Socket.IO zero-delay';
+  };
   const refreshTimer = window.setInterval(refreshWorld, 5000);
-  UMB._viewCleanup = () => window.clearInterval(refreshTimer);
+  UMB._viewCleanup = () => {
+    window.clearInterval(refreshTimer);
+    UMB.onRadarTick = null;
+  };
 };
 
 UMB.views.tasks = async (el) => {

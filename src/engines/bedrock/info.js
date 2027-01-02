@@ -23,6 +23,7 @@ const BEDROCK_CAPABILITIES = {
   fishing: false,
   autoEat: false,
   durability: false,
+  viewer3d: false,
   authModes: ['offline', 'microsoft'],
 };
 

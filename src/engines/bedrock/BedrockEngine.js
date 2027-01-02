@@ -37,6 +37,7 @@ class BedrockEngine extends BaseEngine {
     this.manualDisconnect = false;
     this.pingTimer = null;
     this.negotiatedVersion = null;
+    this.lastRadarEmitAt = 0;
   }
 
   getCapabilities() {
@@ -421,11 +422,37 @@ class BedrockEngine extends BaseEngine {
 
       try {
         this.client.queue('move_player', this.buildMovePlayerPacket({ onGround: dy <= 0 }));
+        this.emitRadarTick();
       } catch {
         // ignore if socket closed mid-tick
       }
     }, 100);
     this.moveTimer.unref?.();
+  }
+
+  emitRadarTick(force = false) {
+    if (this.state !== 'online') return;
+    const now = Date.now();
+    if (!force && now - this.lastRadarEmitAt < 100) return;
+    this.lastRadarEmitAt = now;
+    this.emit('worldTick');
+  }
+
+  async startViewer() {
+    this.assertCapability('viewer3d');
+  }
+
+  stopViewer() {
+    return this.getViewerStatus();
+  }
+
+  getViewerStatus() {
+    return {
+      supported: false,
+      running: false,
+      port: null,
+      note: '3D block screen is Java Edition only. Use the real-time 2D Radar for Bedrock bots.',
+    };
   }
 
   getTextSchemaFlags() {

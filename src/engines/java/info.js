@@ -23,6 +23,7 @@ const JAVA_CAPABILITIES = {
   fishing: true,
   autoEat: true,
   durability: true,
+  viewer3d: true,
   authModes: ['offline', 'microsoft'],
 };
 

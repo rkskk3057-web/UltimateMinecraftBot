@@ -267,6 +267,20 @@ function createApiRouter(ctx) {
   router.get('/bots/:id/world', (req, res) => {
     res.json(botManager.getBotInstance(req.params.id).engine.getWorldState());
   });
+  router.get('/bots/:id/viewer', (req, res) => {
+    res.json(botManager.getBotInstance(req.params.id).engine.getViewerStatus());
+  });
+  router.post('/bots/:id/viewer/start', async (req, res) => {
+    const bot = botManager.getBotInstance(req.params.id);
+    const status = await bot.engine.startViewer({
+      firstPerson: req.body?.firstPerson !== false,
+      viewDistance: req.body?.viewDistance ?? 4,
+    });
+    res.json(status);
+  });
+  router.post('/bots/:id/viewer/stop', (req, res) => {
+    res.json(botManager.getBotInstance(req.params.id).engine.stopViewer());
+  });
 
   // Groups
   router.get('/groups', (req, res) => res.json(botManager.listGroups()));

@@ -1,11 +1,23 @@
 'use strict';
 
+const net = require('node:net');
 const mineflayer = require('mineflayer');
 const { pathfinder, Movements, goals } = require('mineflayer-pathfinder');
 const { Vec3 } = require('vec3');
 const { BaseEngine } = require('../BaseEngine');
 const { JAVA_CAPABILITIES } = require('./info');
 const { distance3D, roundPos } = require('../../utils/helpers');
+
+function getFreePort() {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.listen(0, '127.0.0.1', () => {
+      const { port } = srv.address();
+      srv.close(() => resolve(port));
+    });
+    srv.on('error', reject);
+  });
+}
 
 const CONTROL_MAP = {
   forward: 'forward',
@@ -102,6 +114,8 @@ class JavaEngine extends BaseEngine {
       generatedNodes: 0,
       settings: normalizePathfindingSettings(botConfig.settings?.pathfinding),
     };
+    this.viewer = null;
+    this.lastRadarEmitAt = 0;
   }
 
   getCapabilities() {
@@ -304,6 +318,7 @@ class JavaEngine extends BaseEngine {
         bot.on('end', (reason) => {
           clearTimeout(connectTimeout);
           this.stopPingPolling();
+          this.stopViewer();
           const wasOnline = this.state === 'online';
           this.bot = null;
           this.navigationStatus = { active: false, mode: 'idle', target: null };
@@ -318,6 +333,11 @@ class JavaEngine extends BaseEngine {
           });
           if (!settled) settleErr(new Error(reason || 'Connection ended before spawn'));
         });
+
+        const emitRadar = () => this.emitRadarTick();
+        bot.on('move', emitRadar);
+        bot.on('entityMoved', emitRadar);
+        bot.on('entityGone', emitRadar);
 
         // Emit inventory changes throttled
         bot.on('physicsTick', () => {
@@ -337,6 +357,63 @@ class JavaEngine extends BaseEngine {
         settleErr(err);
       }
     });
+  }
+
+  emitRadarTick(force = false) {
+    if (this.state !== 'online') return;
+    const now = Date.now();
+    if (!force && now - this.lastRadarEmitAt < 100) return;
+    this.lastRadarEmitAt = now;
+    this.emit('worldTick');
+  }
+
+  async startViewer({ firstPerson = true, viewDistance = 4 } = {}) {
+    this.ensureOnline();
+    if (this.viewer?.running) {
+      return this.getViewerStatus();
+    }
+    const { startMineflayerViewer } = require('./viewerServer');
+    const vd = Math.min(8, Math.max(2, Number(viewDistance) || 4));
+    const { port } = await startMineflayerViewer(this.bot, {
+      port: 0,
+      firstPerson: Boolean(firstPerson),
+      viewDistance: vd,
+    });
+    this.viewer = {
+      running: true,
+      port,
+      firstPerson: Boolean(firstPerson),
+      viewDistance: vd,
+      startedAt: new Date().toISOString(),
+    };
+    this.logger?.info(`Started 3D viewer for "${this.config.username}" on port ${port}`, {
+      category: 'java-engine',
+      botId: this.config.id,
+    });
+    return this.getViewerStatus();
+  }
+
+  stopViewer() {
+    if (this.bot?.viewer?.close) {
+      try {
+        this.bot.viewer.close();
+      } catch {
+        // ignore
+      }
+    }
+    this.viewer = null;
+    return this.getViewerStatus();
+  }
+
+  getViewerStatus() {
+    return {
+      supported: true,
+      running: Boolean(this.viewer?.running),
+      port: this.viewer?.port || null,
+      firstPerson: this.viewer?.firstPerson ?? true,
+      viewDistance: this.viewer?.viewDistance ?? 4,
+      startedAt: this.viewer?.startedAt || null,
+    };
   }
 
   startPingPolling() {
@@ -384,6 +461,7 @@ class JavaEngine extends BaseEngine {
 
   cleanupBot() {
     this.stopPingPolling();
+    this.stopViewer();
     if (this.bot) {
       try {
         this.bot.quit('Shutdown');
@@ -404,6 +482,7 @@ class JavaEngine extends BaseEngine {
     this.state = 'disconnecting';
     this.emit('stateChange', { state: this.state });
     this.stopPingPolling();
+    this.stopViewer();
     if (this.bot) {
       try {
         this.bot.pathfinder?.setGoal(null);

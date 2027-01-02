@@ -150,6 +150,7 @@ async function createPlatform(configOverrides = {}) {
           styleSrc: ["'self'", "'unsafe-inline'"],
           imgSrc: ["'self'", 'data:'],
           connectSrc: ["'self'", 'ws:', 'wss:'],
+          frameSrc: ["'self'", 'http://127.0.0.1:*', 'http://localhost:*'],
           upgradeInsecureRequests: null,
         },
       },
@@ -189,6 +190,7 @@ async function createPlatform(configOverrides = {}) {
   eventBus.on('bot:chat', (data) => io.emit('bot:chat', data));
   eventBus.on('bot:activity', (data) => io.emit('bot:activity', data));
   eventBus.on('bot:error', (data) => io.emit('bot:error', data));
+  eventBus.on('bot:radar', (data) => io.emit('bot:radar', data));
   eventBus.on('task:update', (data) => io.emit('task:update', data));
   logger.emitter.on('log', (entry) => io.emit('log', entry));
   monitor.onSample = (point) => io.emit('metrics', point);

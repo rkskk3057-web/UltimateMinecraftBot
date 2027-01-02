@@ -324,6 +324,7 @@ UMB.openBotDetail = async (id) => {
       ${b.automationPaused
         ? `<button class="btn btn-sm" id="bdResume">Resume Auto</button>`
         : `<button class="btn btn-sm" id="bdPause">Pause Auto</button>`}
+      <button class="btn btn-sm" id="bdScreen">Live Screen / Radar</button>
     </div>
     <form id="bdChatForm" style="display:flex;gap:8px;margin-bottom:12px">
       <input class="input" name="message" placeholder="Send chat message…" />
@@ -358,6 +359,7 @@ UMB.openBotDetail = async (id) => {
       body.querySelector('#bdRestart')?.addEventListener('click', async () => { await UMB.api(`/bots/${id}/restart`, { method: 'POST' }); reload(); UMB.refresh(); });
       body.querySelector('#bdPause')?.addEventListener('click', async () => { await UMB.api(`/bots/${id}/pause`, { method: 'POST' }); reload(); });
       body.querySelector('#bdResume')?.addEventListener('click', async () => { await UMB.api(`/bots/${id}/resume`, { method: 'POST' }); reload(); });
+      body.querySelector('#bdScreen')?.addEventListener('click', () => { UMB._worldBotId = id; UMB.modal.close(); UMB.navigate('world'); });
       body.querySelector('#bdChatForm').onsubmit = async (e) => {
         e.preventDefault();
         const msg = new FormData(e.target).get('message');
